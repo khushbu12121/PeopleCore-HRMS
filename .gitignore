@@ -1,0 +1,10 @@
+node_modules
+.env
+.env.local
+dist
+.next
+uploads
+uploads-test
+src/generated
+__pycache__
+.pytest_cache

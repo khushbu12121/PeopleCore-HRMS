@@ -1,0 +1,347 @@
+// PeopleCore HRMS — Prisma schema
+// Money is stored as integer minor units (paise) to avoid floating-point errors.
+
+// Prisma 7: engine-less TypeScript client + pg driver adapter. Connection URL lives in prisma.config.ts
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  EMPLOYEE
+  MANAGER
+  HR
+  PAYROLL
+  ADMIN
+}
+
+enum EmploymentStatus {
+  ONBOARDING
+  ACTIVE
+  INACTIVE
+  TERMINATED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ComponentKind {
+  ALLOWANCE
+  BONUS
+  DEDUCTION
+}
+
+enum CalcType {
+  FIXED
+  PERCENT_OF_BASIC
+  PERCENT_OF_GROSS
+}
+
+enum PayrollStatus {
+  DRAFT
+  PROCESSED
+  PAID
+}
+
+enum ReviewStatus {
+  DRAFT
+  SUBMITTED
+  ACKNOWLEDGED
+}
+
+enum DocumentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  role         Role      @default(EMPLOYEE)
+  isActive     Boolean   @default(true)
+  employeeId   String?   @unique
+  employee     Employee? @relation(fields: [employeeId], references: [id])
+  createdAt    DateTime  @default(now())
+  auditLogs    AuditLog[]
+}
+
+model Department {
+  id           String        @id @default(cuid())
+  name         String        @unique
+  code         String        @unique
+  description  String?
+  headId       String?       @unique
+  head         Employee?     @relation("DepartmentHead", fields: [headId], references: [id])
+  employees    Employee[]    @relation("DepartmentEmployees")
+  designations Designation[]
+  createdAt    DateTime      @default(now())
+}
+
+model Designation {
+  id           String     @id @default(cuid())
+  title        String
+  level        Int        @default(1)
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  employees    Employee[]
+
+  @@unique([departmentId, title])
+}
+
+model Shift {
+  id           String     @id @default(cuid())
+  name         String     @unique
+  startTime    String // "HH:MM" (server local time)
+  endTime      String // "HH:MM" — if earlier than startTime the shift is overnight
+  graceMinutes Int        @default(15)
+  employees    Employee[]
+  createdAt    DateTime   @default(now())
+}
+
+model Employee {
+  id              String           @id @default(cuid())
+  employeeCode    String           @unique
+  firstName       String
+  lastName        String
+  email           String           @unique
+  phone           String?
+  dateOfBirth     DateTime?
+  joiningDate     DateTime
+  exitDate        DateTime?
+  status          EmploymentStatus @default(ACTIVE)
+  basicSalary     Int // monthly basic salary in paise
+  departmentId    String?
+  department      Department?      @relation("DepartmentEmployees", fields: [departmentId], references: [id])
+  designationId   String?
+  designation     Designation?     @relation(fields: [designationId], references: [id])
+  managerId       String?
+  manager         Employee?        @relation("Reports", fields: [managerId], references: [id])
+  reports         Employee[]       @relation("Reports")
+  shiftId         String?
+  shift           Shift?           @relation(fields: [shiftId], references: [id])
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  user               User?
+  headOf             Department?          @relation("DepartmentHead")
+  attendance         Attendance[]
+  leaveRequests      LeaveRequest[]       @relation("LeaveRequester")
+  leavesDecided      LeaveRequest[]       @relation("LeaveApprover")
+  leaveBalances      LeaveBalance[]
+  salaryComponents   SalaryComponent[]
+  payrollEntries     PayrollEntry[]
+  reviews            PerformanceReview[]  @relation("Reviewee")
+  reviewsGiven       PerformanceReview[]  @relation("Reviewer")
+  documents          EmployeeDocument[]
+  onboardingTasks    OnboardingTask[]
+
+  @@index([departmentId])
+  @@index([managerId])
+  @@index([status])
+}
+
+model OnboardingTask {
+  id          String    @id @default(cuid())
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  category    String // PERSONAL_INFO | DOCUMENTS | EQUIPMENT | ORIENTATION | ACCOUNT_SETUP
+  title       String
+  completed   Boolean   @default(false)
+  completedAt DateTime?
+  sortOrder   Int       @default(0)
+
+  @@unique([employeeId, category])
+}
+
+model Attendance {
+  id              String           @id @default(cuid())
+  employeeId      String
+  employee        Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date            DateTime         @db.Date
+  checkIn         DateTime?
+  checkOut        DateTime?
+  status          AttendanceStatus
+  workMinutes     Int              @default(0)
+  overtimeMinutes Int              @default(0)
+  note            String?
+
+  @@unique([employeeId, date])
+  @@index([date])
+}
+
+model LeaveType {
+  id             String         @id @default(cuid())
+  code           String         @unique // ANNUAL | SICK | CASUAL | UNPAID
+  name           String
+  annualQuota    Int // days per year
+  paid           Boolean        @default(true)
+  requests       LeaveRequest[]
+  balances       LeaveBalance[]
+}
+
+model LeaveBalance {
+  id          String    @id @default(cuid())
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId String
+  leaveType   LeaveType @relation(fields: [leaveTypeId], references: [id])
+  year        Int
+  allocated   Int
+  used        Int       @default(0)
+
+  @@unique([employeeId, leaveTypeId, year])
+}
+
+model LeaveRequest {
+  id          String      @id @default(cuid())
+  employeeId  String
+  employee    Employee    @relation("LeaveRequester", fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId String
+  leaveType   LeaveType   @relation(fields: [leaveTypeId], references: [id])
+  startDate   DateTime    @db.Date
+  endDate     DateTime    @db.Date
+  days        Int
+  reason      String
+  status      LeaveStatus @default(PENDING)
+  approverId  String?
+  approver    Employee?   @relation("LeaveApprover", fields: [approverId], references: [id])
+  decisionNote String?
+  decidedAt   DateTime?
+  createdAt   DateTime    @default(now())
+
+  @@index([employeeId, status])
+  @@index([status])
+}
+
+// Configurable payroll components. employeeId = null → applies to everyone.
+model SalaryComponent {
+  id         String        @id @default(cuid())
+  name       String
+  kind       ComponentKind
+  calcType   CalcType
+  value      Int // FIXED: paise. PERCENT_*: basis points (1250 = 12.50%)
+  employeeId String?
+  employee   Employee?     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  active     Boolean       @default(true)
+  createdAt  DateTime      @default(now())
+
+  @@index([employeeId])
+}
+
+model PayrollRun {
+  id             String         @id @default(cuid())
+  periodYear     Int
+  periodMonth    Int // 1-12
+  status         PayrollStatus  @default(DRAFT)
+  workingDays    Int            @default(0)
+  totalGross     Int            @default(0)
+  totalDeductions Int           @default(0)
+  totalNet       Int            @default(0)
+  employeeCount  Int            @default(0)
+  processedAt    DateTime?
+  processedById  String?
+  paidAt         DateTime?
+  createdAt      DateTime       @default(now())
+  entries        PayrollEntry[]
+
+  // Idempotency guarantee: one run per period at DB level
+  @@unique([periodYear, periodMonth])
+}
+
+model PayrollEntry {
+  id                String     @id @default(cuid())
+  runId             String
+  run               PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employeeId        String
+  employee          Employee   @relation(fields: [employeeId], references: [id])
+  basic             Int
+  allowances        Int
+  bonus             Int
+  overtimePay       Int
+  overtimeMinutes   Int
+  unpaidDays        Int
+  unpaidDeduction   Int
+  gross             Int
+  deductions        Int
+  net               Int
+  breakdown         Json // line items for the payslip
+  createdAt         DateTime   @default(now())
+  payslip           Payslip?
+
+  // Idempotency guarantee: one entry per employee per run
+  @@unique([runId, employeeId])
+}
+
+model Payslip {
+  id          String       @id @default(cuid())
+  number      String       @unique
+  entryId     String       @unique
+  entry       PayrollEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  issuedAt    DateTime     @default(now())
+}
+
+model PerformanceReview {
+  id           String       @id @default(cuid())
+  employeeId   String
+  employee     Employee     @relation("Reviewee", fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewerId   String
+  reviewer     Employee     @relation("Reviewer", fields: [reviewerId], references: [id])
+  period       String // e.g. "2026-H1"
+  rating       Int // 1-5
+  strengths    String
+  improvements String
+  comments     String?
+  status       ReviewStatus @default(SUBMITTED)
+  createdAt    DateTime     @default(now())
+
+  @@unique([employeeId, period])
+}
+
+model EmployeeDocument {
+  id         String         @id @default(cuid())
+  employeeId String
+  employee   Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  title      String
+  type       String // ID_PROOF | CONTRACT | CERTIFICATE | OFFER_LETTER | OTHER
+  fileName   String?
+  storedName String?
+  mimeType   String?
+  size       Int?
+  status     DocumentStatus @default(PENDING)
+  uploadedAt DateTime       @default(now())
+
+  @@index([employeeId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String // e.g. EMPLOYEE_CREATED
+  entity      String // e.g. Employee
+  entityId    String?
+  description String
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity])
+}
