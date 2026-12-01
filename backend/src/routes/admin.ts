@@ -35,6 +35,17 @@ r.patch('/users/:id/role', ah(async (req, res) => {
   const { role } = z.object({ role: z.enum(['EMPLOYEE', 'MANAGER', 'HR', 'PAYROLL', 'ADMIN']) }).parse(req.body);
   if (req.params.id === req.user!.id) throw badRequest('You cannot change your own role');
   const before = await prisma.user.findUniqueOrThrow({ where: { id: req.params.id } });
+
+  if (before.role === 'ADMIN' && role !== 'ADMIN' && before.isActive) {
+    const activeAdmins = await prisma.user.count({
+      where: { role: 'ADMIN', isActive: true },
+    });
+
+    if (activeAdmins <= 1) {
+      throw badRequest('Cannot demote the last active administrator');
+    }
+  }
+
   const u = await prisma.user.update({ where: { id: req.params.id }, data: { role } });
   await audit(req.user!.id, 'ROLE_CHANGED', 'User', u.id, `${u.email}: ${before.role} → ${role}`);
   res.json({ id: u.id, email: u.email, role: u.role });

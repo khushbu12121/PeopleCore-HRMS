@@ -9,7 +9,15 @@ declare global {
   namespace Express { interface Request { user?: AuthUser } }
 }
 
-export const JWT_SECRET = () => process.env.JWT_SECRET || 'dev-only-change-me';
+export const JWT_SECRET = () => {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret || secret.length < 32) {
+    throw new Error('JWT_SECRET must be configured and at least 32 characters long');
+  }
+
+  return secret;
+};
 
 export function signToken(u: AuthUser) {
   return jwt.sign({ sub: u.id, role: u.role, employeeId: u.employeeId, email: u.email }, JWT_SECRET(), { expiresIn: '8h' });
@@ -39,3 +47,4 @@ export const requireRole = (...roles: Role[]) => (req: Request, res: Response, n
 };
 
 export const isPrivileged = (role: Role) => role === 'ADMIN' || role === 'HR';
+
