@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+﻿import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { app, as, PASSWORD } from './helpers';
 import { prisma } from '../src/lib/prisma';
@@ -34,7 +34,7 @@ describe('Authorization (RBAC enforced on the API)', () => {
     expect((await request(app).post('/api/payroll/runs').set(await as('hr')).send({ year: 2030, month: 1 })).status).toBe(403);
     expect((await request(app).get('/api/admin/audit-logs').set(await as('manager'))).status).toBe(403);
   });
-  it('prevents employees viewing other employees’ payslips/profiles', async () => {
+  it('prevents employees viewing other employeesâ€™ payslips/profiles', async () => {
     const other = await prisma.employee.findFirstOrThrow({ where: { email: 'hr@peoplecore.dev' } });
     expect((await request(app).get(`/api/employees/${other.id}`).set(await as('employee'))).status).toBe(403);
     const slip = await prisma.payslip.findFirstOrThrow({ where: { entry: { employeeId: other.id } } });
@@ -148,51 +148,81 @@ describe('Leave management', () => {
 describe('Payroll', () => {
   it('creating a run for the same period is idempotent', async () => {
     const h = await as('payroll');
-    const a = await request(app).post('/api/payroll/runs').set(h).send({ year: 2026, month: 11 });
-    const b = await request(app).post('/api/payroll/runs').set(h).send({ year: 2026, month: 11 });
+
+    const a = await request(app).post('/api/payroll/runs').set(h).send({ year: 2035, month: 1 });
+    const b = await request(app).post('/api/payroll/runs').set(h).send({ year: 2035, month: 1 });
+
     expect(a.status).toBe(201);
     expect(b.status).toBe(200);
     expect(b.body.id).toBe(a.body.id);
     expect(b.body.created).toBe(false);
   });
+
   it('processing twice never duplicates entries', async () => {
     const h = await as('payroll');
-    const run = await prisma.payrollRun.findUniqueOrThrow({ where: { periodYear_periodMonth: { periodYear: 2026, periodMonth: 11 } } });
+
+    const created = await request(app).post('/api/payroll/runs').set(h).send({ year: 2035, month: 2 });
+    expect(created.status).toBe(201);
+
+    const run = await prisma.payrollRun.findUniqueOrThrow({
+      where: { periodYear_periodMonth: { periodYear: 2035, periodMonth: 2 } },
+    });
+
     const [first, second] = await Promise.all([
       request(app).post(`/api/payroll/runs/${run.id}/process`).set(h),
       request(app).post(`/api/payroll/runs/${run.id}/process`).set(h),
     ]);
+
     expect([first.status, second.status]).toEqual([200, 200]);
     expect([first.body.alreadyProcessed, second.body.alreadyProcessed].sort()).toEqual([false, true]);
+
     const third = await request(app).post(`/api/payroll/runs/${run.id}/process`).set(h);
     expect(third.body.alreadyProcessed).toBe(true);
+
     const entries = await prisma.payrollEntry.count({ where: { runId: run.id } });
     const distinct = await prisma.payrollEntry.groupBy({ by: ['employeeId'], where: { runId: run.id } });
+
     expect(entries).toBeGreaterThan(0);
     expect(entries).toBe(distinct.length);
     expect(await prisma.payslip.count({ where: { entry: { runId: run.id } } })).toBe(entries);
+
     const full = await prisma.payrollRun.findUniqueOrThrow({ where: { id: run.id }, include: { entries: true } });
     expect(full.totalNet).toBe(full.entries.reduce((s, e) => s + e.net, 0));
-    for (const e of full.entries) expect(e.net).toBe(Math.max(0, e.gross - e.deductions));
+
+    for (const e of full.entries) {
+      expect(e.net).toBe(Math.max(0, e.gross - e.deductions));
+    }
   });
+
   it('database constraint blocks a duplicate entry even if application logic is bypassed', async () => {
-    const entry = await prisma.payrollEntry.findFirstOrThrow({ where: { run: { periodYear: 2026, periodMonth: 11 } } });
+    const entry = await prisma.payrollEntry.findFirstOrThrow({
+      where: { run: { periodYear: 2035, periodMonth: 2 } },
+    });
+
     const { id: _id, createdAt: _c, breakdown, ...rest } = entry;
-    await expect(prisma.payrollEntry.create({ data: { ...rest, breakdown: breakdown as object } })).rejects.toThrow();
+
+    await expect(
+      prisma.payrollEntry.create({ data: { ...rest, breakdown: breakdown as object } }),
+    ).rejects.toThrow();
   });
+
   it('processed runs cannot be deleted; DRAFT required to delete', async () => {
-    const run = await prisma.payrollRun.findUniqueOrThrow({ where: { periodYear_periodMonth: { periodYear: 2026, periodMonth: 11 } } });
+    const run = await prisma.payrollRun.findUniqueOrThrow({
+      where: { periodYear_periodMonth: { periodYear: 2035, periodMonth: 2 } },
+    });
+
     expect((await request(app).delete(`/api/payroll/runs/${run.id}`).set(await as('payroll'))).status).toBe(409);
   });
+
   it('employees can see their own payslips only', async () => {
     const res = await request(app).get('/api/payslips').set(await as('employee'));
     expect(res.status).toBe(200);
+
     const me = await prisma.employee.findFirstOrThrow({ where: { email: 'employee@peoplecore.dev' } });
     expect(res.body.length).toBeGreaterThan(0);
     expect(res.body.every((p: { entry: { employeeId: string } }) => p.entry.employeeId === me.id)).toBe(true);
   });
 });
-
 describe('Attendance rules', () => {
   it('prevents checking out without checking in', async () => {
     const h = await as('employee');
@@ -207,3 +237,4 @@ describe('Attendance rules', () => {
     expect(out.body.status).toBe('HALF_DAY'); // worked ~0 minutes
   });
 });
+
