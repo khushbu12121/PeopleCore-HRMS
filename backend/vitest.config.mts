@@ -9,6 +9,6 @@ export default defineConfig({
     testTimeout: 30000,
     hookTimeout: 120000,
     globalSetup: './tests/globalSetup.ts',
-    env: { DATABASE_URL: TEST_DB, JWT_SECRET: 'test-secret', NODE_ENV: 'test', TZ: 'Asia/Kolkata', UPLOAD_DIR: './uploads-test' },
+    env: { DATABASE_URL: TEST_DB, JWT_SECRET: 'test-secret-for-peoplecore-tests-at-least-32-characters', NODE_ENV: 'test', TZ: 'Asia/Kolkata', UPLOAD_DIR: './uploads-test' },
   },
 });
